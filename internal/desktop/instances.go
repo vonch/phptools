@@ -5,13 +5,18 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zalando/go-keyring"
 	"phptools/internal/model"
+	"phptools/internal/services"
+	"phptools/internal/sites"
 )
 
 func (a *App) CreateInstance(input model.InstanceInput) (model.Instance, error) {
@@ -309,6 +314,140 @@ func newMySQLPassword() (string, error) {
 		raw[i] = alphabet[int(b)%len(alphabet)]
 	}
 	return string(raw), nil
+}
+
+func (a *App) ClosePortOccupant(port int, pid int) error {
+	if err := a.needRoot(); err != nil {
+		return err
+	}
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	if port < 1 || port > 65535 || pid <= 4 {
+		return errors.New("无法关闭占用进程")
+	}
+	current, name, err := services.PortListener(port)
+	if err != nil || current != pid {
+		return errors.New("占用端口的进程已经变化，请重新查看后再选择")
+	}
+	switch strings.ToLower(name) {
+	case "phptools.exe", "system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "services.exe", "lsass.exe":
+		return errors.New("不能关闭系统进程或本程序")
+	}
+	a.mu.RLock()
+	list := append([]model.Instance{}, a.data.Instances...)
+	a.mu.RUnlock()
+	for _, inst := range list {
+		live := a.manager.Inspect(inst)
+		if live.PID == pid && live.State == "running" {
+			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			defer cancel()
+			return a.stop(ctx, live.ID)
+		}
+	}
+	return services.TerminatePID(pid)
+}
+
+func (a *App) AssignFreePort(id string) (int, error) {
+	if err := a.needRoot(); err != nil {
+		return 0, err
+	}
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	inst, err := a.instanceByID(id)
+	if err != nil {
+		return 0, err
+	}
+	live := a.manager.Inspect(inst)
+	if live.State == "running" || live.PID != 0 {
+		return 0, errors.New("请先停止此实例，再更换端口")
+	}
+	a.mu.RLock()
+	used := map[int]bool{}
+	for _, other := range a.data.Instances {
+		if other.ID != id {
+			used[other.Port] = true
+		}
+	}
+	a.mu.RUnlock()
+	next, err := freeListenPort(inst.Port+1, used)
+	if err != nil {
+		return 0, err
+	}
+	previous := inst.Port
+	if err := services.UpdateConfiguredPort(inst, next); err != nil {
+		return 0, err
+	}
+	inst.Port = next
+	inst.State = "stopped"
+	inst.Error = ""
+	inst.PID = 0
+	inst.ProcessCreated = 0
+	if err := a.saveInstance(inst); err != nil {
+		revert := inst
+		revert.Port = next
+		_ = services.UpdateConfiguredPort(revert, previous)
+		return 0, err
+	}
+	if inst.Kind == "php" {
+		if err := a.refreshSitePHPPorts(); err != nil {
+			revert := inst
+			revert.Port = next
+			_ = services.UpdateConfiguredPort(revert, previous)
+			inst.Port = previous
+			_ = a.saveInstance(inst)
+			return 0, err
+		}
+	}
+	return next, nil
+}
+
+func (a *App) refreshSitePHPPorts() error {
+	a.mu.RLock()
+	root := a.data.Settings.Root
+	siteList := append([]model.Site{}, a.data.Sites...)
+	instanceList := append([]model.Instance{}, a.data.Instances...)
+	a.mu.RUnlock()
+	rollback, err := sites.Apply(root, siteList, instanceList)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, v := range instanceList {
+		if v.Kind != "nginx" {
+			continue
+		}
+		live := a.manager.Inspect(v)
+		if live.PID == 0 {
+			continue
+		}
+		pkg, pkgErr := a.packageByID(v.PackageID)
+		if pkgErr != nil {
+			return errors.Join(pkgErr, rollback())
+		}
+		if reloadErr := a.manager.Reload(ctx, pkg, live); reloadErr != nil {
+			return errors.Join(fmt.Errorf("站点配置已写回，但 Nginx 没有重新加载：%w", reloadErr), rollback())
+		}
+	}
+	return nil
+}
+
+func freeListenPort(start int, used map[int]bool) (int, error) {
+	if start < 1024 {
+		start = 1024
+	}
+	for port := start; port <= 65535 && port < start+400; port++ {
+		if used[port] {
+			continue
+		}
+		listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		_ = listener.Close()
+		return port, nil
+	}
+	return 0, errors.New("没有找到可用端口")
 }
 
 func (a *App) StartInstance(id string) (string, error)   { return a.instanceTask("start", id) }

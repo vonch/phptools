@@ -62,6 +62,8 @@ interface DesktopAPI {
   CreateInstance(input: InstanceInput): Promise<Instance>;
   DeleteInstance(id: string): Promise<void>;
   StartInstance(id: string): Promise<string>;
+  ClosePortOccupant(port: number, pid: number): Promise<void>;
+  AssignFreePort(id: string): Promise<number>;
   StopInstance(id: string): Promise<string>;
   RestartInstance(id: string): Promise<string>;
   ListDatabases(instanceID: string): Promise<DatabaseInfo[]>;

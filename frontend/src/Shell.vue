@@ -24,6 +24,7 @@ import {
 import { api } from "./api";
 import {
   activeTasks,
+  instances,
   refresh,
   snapshot,
   startUpdates,
@@ -39,6 +40,7 @@ import {
 } from "./types";
 import { useAction } from "./composables";
 import { runtimeDownloadOffer } from "./runtimePrompt";
+import { conflictInstance, parsePortConflict, type PortConflict } from "./portConflict";
 import { defaultSidebar, pageInfo, sidebarLabel } from "./sidebar";
 import Overview from "./views/Overview.vue";
 import Packages from "./views/Packages.vue";
@@ -69,6 +71,51 @@ function offerRuntimeDownload(error: string) {
     },
   });
   return true;
+}
+let portPromptOpen = false;
+function offerPortConflict(error: string, targetId: string) {
+  const parsed = parsePortConflict(error);
+  const instance = conflictInstance(error, instances.value, targetId);
+  if (!parsed || !instance || portPromptOpen) return false;
+  portPromptOpen = true;
+  dialog.warning({
+    title: "端口已被占用",
+    content: `端口 ${parsed.port} 正被 ${parsed.processName}（PID ${parsed.pid}）占用。可以关闭这个进程，或给「${instance.name}」换一个空闲端口后重新启动。`,
+    positiveText: "关闭占用进程",
+    negativeText: "改用新端口",
+    onPositiveClick: () => resolvePortConflict("close", parsed, instance.id, targetId),
+    onNegativeClick: () => resolvePortConflict("move", parsed, instance.id, targetId),
+    onAfterLeave: () => {
+      portPromptOpen = false;
+    },
+  });
+  return true;
+}
+async function resolvePortConflict(action: "close" | "move", parsed: PortConflict, instanceId: string, targetId: string) {
+  await run(async () => {
+    if (action === "close") {
+      await api.ClosePortOccupant(parsed.port, parsed.pid);
+    } else {
+      const port = await api.AssignFreePort(instanceId);
+      message.success(`已改用端口 ${port}`);
+    }
+    await api.StartInstance(instanceId);
+    if (targetId && targetId !== instanceId) await api.StartInstance(targetId);
+  });
+}
+function taskPortConflict(error: string, targetId: string) {
+  const parsed = parsePortConflict(error);
+  const instance = conflictInstance(error, instances.value, targetId);
+  if (!parsed || !instance) return null;
+  return { parsed, instanceId: instance.id };
+}
+function closeTaskPort(error: string, targetId: string) {
+  const action = taskPortConflict(error, targetId);
+  if (action) return resolvePortConflict("close", action.parsed, action.instanceId, targetId);
+}
+function moveTaskPort(error: string, targetId: string) {
+  const action = taskPortConflict(error, targetId);
+  if (action) return resolvePortConflict("move", action.parsed, action.instanceId, targetId);
 }
 const sidebarItems = computed(() => snapshot.value?.sidebar ?? defaultSidebar());
 const pages = computed(() =>
@@ -113,7 +160,7 @@ watch(tasks, (value) => {
       previous !== task.state &&
       task.state === "failed"
     ) {
-      if (!offerRuntimeDownload(task.error || "")) {
+      if (!offerRuntimeDownload(task.error || "") && !offerPortConflict(task.error || "", task.targetId)) {
         message.error(task.error || "后台任务失败", { duration: 10000 });
       }
       state.taskPanel = true;
@@ -326,6 +373,24 @@ onUnmounted(() => {
           <NAlert v-if="task.error" type="error" :show-icon="false">{{
             task.error
           }}</NAlert>
+          <div
+            v-if="taskPortConflict(task.error, task.targetId)"
+            class="task-port-actions"
+          >
+            <NButton
+              size="tiny"
+              type="primary"
+              :disabled="busy"
+              @click="closeTaskPort(task.error, task.targetId)"
+              >关闭占用进程</NButton
+            >
+            <NButton
+              size="tiny"
+              :disabled="busy"
+              @click="moveTaskPort(task.error, task.targetId)"
+              >改用新端口</NButton
+            >
+          </div>
           <NButton
             v-if="isActiveTask(task)"
             size="tiny"

@@ -407,7 +407,11 @@ func checkNginxListeners(listens []nginxListen, listeners []nginxListener, owned
 	for _, listen := range listens {
 		for _, listener := range listeners {
 			if nginxListenOverlap(listen, listener.nginxListen) && !owned(listener.pid) {
-				return fmt.Errorf("Nginx 端口 %d 已被其他进程占用（%s，PID %d）；请更换实例或站点端口", listen.port, net.JoinHostPort(listener.address.String(), strconv.Itoa(int(listener.port))), listener.pid)
+				name := "其他进程"
+				if _, process, err := portListener(int(listen.port)); err == nil && process != "" {
+					name = process
+				}
+				return fmt.Errorf("端口 %d 已被 %s（PID %d）占用，可关闭占用进程或改用新端口", listen.port, name, listener.pid)
 			}
 		}
 	}

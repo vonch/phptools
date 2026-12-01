@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -141,16 +142,16 @@ func ownedPHPListener(i model.Instance) (processRecord, bool, error) {
 	}
 	handle, err := openQuery(pid)
 	if err != nil {
-		return processRecord{}, false, fmt.Errorf("端口 %d 已被占用", i.Port)
+		return processRecord{}, false, portOccupiedError(i.Port)
 	}
 	defer syscall.CloseHandle(handle)
 	created, executable, err := identityHandle(handle)
 	if err != nil {
-		return processRecord{}, false, fmt.Errorf("端口 %d 已被占用", i.Port)
+		return processRecord{}, false, portOccupiedError(i.Port)
 	}
 	line, err := processCommandLine(handle)
 	if err != nil || !phpListenerOwned(i, executable, line) {
-		return processRecord{}, false, fmt.Errorf("端口 %d 已被占用", i.Port)
+		return processRecord{}, false, portOccupiedError(i.Port)
 	}
 	return processRecord{PID: pid, Created: created, Executable: executable, Config: i.ConfigPath, ConfigArgument: configArgument(i)}, true, nil
 }
@@ -280,6 +281,49 @@ func protectPath(path string, directory bool) error {
 	}
 	if ok, _, err := setFileSecurity.Call(uintptr(unsafe.Pointer(name)), 0x80000004, descriptor); ok == 0 {
 		return fmt.Errorf("无法限制凭据文件访问权限：%w", err)
+	}
+	return nil
+}
+
+func portListener(port int) (int, string, error) {
+	listeners, err := nginxTCPListeners()
+	if err != nil {
+		return 0, "", err
+	}
+	loopback := netip.MustParseAddr("127.0.0.1")
+	for _, item := range listeners {
+		if int(item.port) != port {
+			continue
+		}
+		if item.address != loopback && !item.address.IsUnspecified() {
+			continue
+		}
+		name := "未知程序"
+		if _, executable, idErr := processIdentity(item.pid); idErr == nil && executable != "" {
+			name = filepath.Base(executable)
+		}
+		return item.pid, name, nil
+	}
+	return 0, "", nil
+}
+
+func terminatePID(pid int) error {
+	if pid <= 4 {
+		return errors.New("不能关闭系统进程")
+	}
+	handle, err := syscall.OpenProcess(0x1001, false, uint32(pid))
+	if err != nil {
+		return errors.New("无法关闭占用进程")
+	}
+	defer syscall.CloseHandle(handle)
+	if _, _, idErr := identityHandle(handle); idErr != nil {
+		return errors.New("占用进程已经退出")
+	}
+	if ok, _, callErr := terminateProcess.Call(uintptr(handle), 0); ok == 0 {
+		if callErr != nil {
+			return errors.New("无法关闭占用进程")
+		}
+		return errors.New("无法关闭占用进程")
 	}
 	return nil
 }

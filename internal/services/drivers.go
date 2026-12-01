@@ -123,6 +123,79 @@ func (m *Manager) writeInitialConfig(pkg model.Package, i model.Instance) error 
 	return os.WriteFile(i.ConfigPath, []byte(contents), 0600)
 }
 
+func UpdateConfiguredPort(i model.Instance, next int) error {
+	return updateConfiguredPort(i, next)
+}
+
+func updateConfiguredPort(i model.Instance, next int) error {
+	if next < 1 || next > 65535 || next == i.Port {
+		return errors.New("新端口无效")
+	}
+	if i.Kind == "php" {
+		return nil
+	}
+	body, err := os.ReadFile(i.ConfigPath)
+	if err != nil {
+		return fmt.Errorf("无法读取实例配置：%w", err)
+	}
+	text := string(body)
+	var updated string
+	switch i.Kind {
+	case "mysql":
+		updated = replaceExactLine(text, "port="+strconv.Itoa(i.Port), "port="+strconv.Itoa(next))
+	case "redis":
+		updated = replaceExactLine(text, "port "+strconv.Itoa(i.Port), "port "+strconv.Itoa(next))
+	case "nginx":
+		updated = replacePortToken(text, "listen 127.0.0.1:", i.Port, next)
+	default:
+		return errors.New("不支持的组件类型")
+	}
+	if updated == text {
+		return errors.New("配置里没有找到原来的端口，没有修改")
+	}
+	return os.WriteFile(i.ConfigPath, []byte(updated), 0600)
+}
+
+func replaceExactLine(text, from, to string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		bare := strings.TrimRight(line, "\r")
+		if strings.TrimSpace(bare) != from {
+			continue
+		}
+		if strings.HasSuffix(line, "\r") {
+			lines[i] = to + "\r"
+		} else {
+			lines[i] = to
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func replacePortToken(text, prefix string, oldPort, next int) string {
+	token := prefix + strconv.Itoa(oldPort)
+	replacement := prefix + strconv.Itoa(next)
+	var b strings.Builder
+	rest := text
+	for {
+		index := strings.Index(rest, token)
+		if index < 0 {
+			b.WriteString(rest)
+			break
+		}
+		end := index + len(token)
+		if end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+			b.WriteString(rest[:end])
+			rest = rest[end:]
+			continue
+		}
+		b.WriteString(rest[:index])
+		b.WriteString(replacement)
+		rest = rest[end:]
+	}
+	return b.String()
+}
+
 func enablePHPExtensions(ini, extensionDir string) string {
 	enabled := map[string]bool{}
 	for _, line := range strings.Split(ini, "\n") {

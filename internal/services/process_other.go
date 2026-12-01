@@ -20,3 +20,5 @@ func mysqlShutdownEvent(i model.Instance) error       { return errPlatform }
 func ownedPHPListener(i model.Instance) (processRecord, bool, error) {
 	return processRecord{}, false, nil
 }
+func portListener(port int) (int, string, error) { return 0, "", errPlatform }
+func terminatePID(pid int) error                 { return errPlatform }

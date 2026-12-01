@@ -666,6 +666,11 @@ p.muted {
 .task-cancel {
   margin-top: 9px;
 }
+.task-port-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 9px;
+}
 .setup-modal {
   width: 490px;
 }

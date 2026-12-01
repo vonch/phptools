@@ -543,9 +543,21 @@ func (m *Manager) Reload(ctx context.Context, pkg model.Package, i model.Instanc
 func availablePort(port int) error {
 	l, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
-		return fmt.Errorf("端口 %d 已被占用", port)
+		return portOccupiedError(port)
 	}
 	return l.Close()
+}
+
+func PortListener(port int) (int, string, error) { return portListener(port) }
+
+func TerminatePID(pid int) error { return terminatePID(pid) }
+
+func portOccupiedError(port int) error {
+	pid, name, err := portListener(port)
+	if err != nil || pid <= 0 || name == "" {
+		return fmt.Errorf("端口 %d 已被占用，可关闭占用进程或改用新端口", port)
+	}
+	return fmt.Errorf("端口 %d 已被 %s（PID %d）占用，可关闭占用进程或改用新端口", port, name, pid)
 }
 
 func normalizedCommand(value string) string {

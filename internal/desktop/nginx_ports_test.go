@@ -47,7 +47,7 @@ func TestSaveSiteRejectsExternalSitePortAndRollsBackBeforeHosts(t *testing.T) {
 	_, err = a.SaveSite(model.Site{Name: "Port conflict", Domain: "port-conflict.test", Root: project, Port: port, Enabled: true})
 	// The fake executable cannot reach hosts even if the port guard regresses.
 	// Check the exact failure reason so an executable error cannot pass this test.
-	if err == nil || !strings.Contains(err.Error(), strconv.Itoa(port)) || !strings.Contains(err.Error(), "其他进程") {
+	if err == nil || !strings.Contains(err.Error(), strconv.Itoa(port)) || !strings.Contains(err.Error(), "可关闭占用进程") {
 		t.Fatalf("expected included site port conflict before nginx -t: %v", err)
 	}
 	if len(a.data.Sites) != 0 {
