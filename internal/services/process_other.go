@@ -17,3 +17,6 @@ func verifyProcess(p processRecord) error             { return errPlatform }
 func terminateOwned(i model.Instance) error           { return errPlatform }
 func protectPath(path string, directory bool) error   { return errPlatform }
 func mysqlShutdownEvent(i model.Instance) error       { return errPlatform }
+func ownedPHPListener(i model.Instance) (processRecord, bool, error) {
+	return processRecord{}, false, nil
+}

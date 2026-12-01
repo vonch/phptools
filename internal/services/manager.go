@@ -151,6 +151,26 @@ func (m *Manager) Start(ctx context.Context, pkg model.Package, i model.Instance
 	if !within(m.root, pkg.Path) {
 		return markStartFailure(i, errors.New("组件目录必须位于 PHPTools 环境目录内"))
 	}
+	if i.Kind == "php" {
+		record, found, err := ownedPHPListener(i)
+		if err != nil {
+			return markStartFailure(i, err)
+		}
+		if found {
+			i.PID = record.PID
+			i.ProcessCreated = record.Created
+			i.Executable = record.Executable
+			i.State = "running"
+			i.Error = ""
+			if err = m.writeRecord(i, record); err != nil {
+				return markStartFailure(i, err)
+			}
+			if err = m.persist(i); err != nil {
+				return i, err
+			}
+			return i, nil
+		}
+	}
 	if err := availablePort(i.Port); err != nil {
 		return markStartFailure(i, err)
 	}
@@ -523,9 +543,49 @@ func (m *Manager) Reload(ctx context.Context, pkg model.Package, i model.Instanc
 func availablePort(port int) error {
 	l, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
-		return fmt.Errorf("端口 %d 已被占用：%w", port, err)
+		return fmt.Errorf("端口 %d 已被占用", port)
 	}
 	return l.Close()
+}
+
+func normalizedCommand(value string) string {
+	return strings.ToLower(strings.ReplaceAll(value, `\`, `/`))
+}
+
+func phpListenerOwned(i model.Instance, executable, command string) bool {
+	if i.Kind != "php" || i.Port <= 0 || i.Port > 65535 || i.Executable == "" || i.ConfigPath == "" {
+		return false
+	}
+	if !samePath(executable, i.Executable) || !strings.EqualFold(filepath.Base(executable), "php-cgi.exe") {
+		return false
+	}
+	line := normalizedCommand(command)
+	if !containsToken(line, normalizedCommand(i.ConfigPath)) {
+		return false
+	}
+	return containsToken(line, normalizedCommand("127.0.0.1:"+strconv.Itoa(i.Port)))
+}
+
+func containsToken(line, token string) bool {
+	if token == "" {
+		return false
+	}
+	for start := 0; ; {
+		index := strings.Index(line[start:], token)
+		if index < 0 {
+			return false
+		}
+		index += start
+		end := index + len(token)
+		if end >= len(line) || !isTokenTail(line[end]) {
+			return true
+		}
+		start = end
+	}
+}
+
+func isTokenTail(value byte) bool {
+	return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'z') || value == '_' || value == '-' || value == '.'
 }
 
 func (m *Manager) waitReady(ctx context.Context, i model.Instance, timeout time.Duration) error {

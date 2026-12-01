@@ -177,6 +177,23 @@ func TestCreateRejectsExternalPackageAndDuplicateBinaries(t *testing.T) {
 	}
 }
 
+func TestPHPListenerOwnedRequiresTheSameProgramAndConfig(t *testing.T) {
+	instance := model.Instance{Kind: "php", Port: 9105, Executable: `E:\PHPTools\packages\php-8.4.26-x64\php-cgi.exe`, ConfigPath: `E:\PHPTools\instances\php\conf\php.ini`}
+	command := `"E:\PHPTools\packages\php-8.4.26-x64\php-cgi.exe" -b 127.0.0.1:9105 -c E:\PHPTools\instances\php\conf\php.ini`
+	if !phpListenerOwned(instance, instance.Executable, command) {
+		t.Fatal("matching php-cgi was not recognized")
+	}
+	if phpListenerOwned(instance, instance.Executable, strings.Replace(command, "9105", "91050", 1)) {
+		t.Fatal("a different port was accepted")
+	}
+	if phpListenerOwned(instance, `E:\PHPTools\packages\php-8.4.28-x64\php-cgi.exe`, command) {
+		t.Fatal("a different executable was accepted")
+	}
+	if phpListenerOwned(instance, instance.Executable, strings.Replace(command, `conf\php.ini`, `conf\php.ini.bak`, 1)) {
+		t.Fatal("a longer config path was accepted")
+	}
+}
+
 func TestPortConflict(t *testing.T) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

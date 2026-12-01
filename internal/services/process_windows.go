@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -115,8 +116,43 @@ func processCommandLine(h syscall.Handle) (string, error) {
 	return syscall.UTF16ToString(units), nil
 }
 
-func normalizedCommand(value string) string {
-	return strings.ToLower(strings.ReplaceAll(value, `\`, `/`))
+func ownedPHPListener(i model.Instance) (processRecord, bool, error) {
+	if i.Kind != "php" || i.Executable == "" || i.ConfigPath == "" {
+		return processRecord{}, false, nil
+	}
+	listeners, err := nginxTCPListeners()
+	if err != nil {
+		return processRecord{}, false, nil
+	}
+	pid := 0
+	loopback := netip.MustParseAddr("127.0.0.1")
+	for _, item := range listeners {
+		if int(item.port) != i.Port {
+			continue
+		}
+		if item.address != loopback && !item.address.IsUnspecified() {
+			continue
+		}
+		pid = item.pid
+		break
+	}
+	if pid <= 0 {
+		return processRecord{}, false, nil
+	}
+	handle, err := openQuery(pid)
+	if err != nil {
+		return processRecord{}, false, fmt.Errorf("端口 %d 已被占用", i.Port)
+	}
+	defer syscall.CloseHandle(handle)
+	created, executable, err := identityHandle(handle)
+	if err != nil {
+		return processRecord{}, false, fmt.Errorf("端口 %d 已被占用", i.Port)
+	}
+	line, err := processCommandLine(handle)
+	if err != nil || !phpListenerOwned(i, executable, line) {
+		return processRecord{}, false, fmt.Errorf("端口 %d 已被占用", i.Port)
+	}
+	return processRecord{PID: pid, Created: created, Executable: executable, Config: i.ConfigPath, ConfigArgument: configArgument(i)}, true, nil
 }
 
 func verifyProcess(p processRecord) error {
