@@ -28,11 +28,15 @@ func (a *App) CheckEnvironment() (string, error) {
 // RepairHealthItem revalidates the current report and the instance after taking
 // the operation lock, then applies only the requested safe repair.
 func (a *App) RepairHealthItem(id string) (string, error) {
-	separator := strings.LastIndex(id, ":")
+	targetAndCode := id
+	if strings.HasPrefix(targetAndCode, "site:") {
+		targetAndCode = strings.TrimPrefix(targetAndCode, "site:")
+	}
+	separator := strings.LastIndex(targetAndCode, ":")
 	if separator < 1 {
 		return "", errors.New("此检测项不支持自动修复")
 	}
-	targetID, code := id[:separator], id[separator+1:]
+	targetID, code := targetAndCode[:separator], targetAndCode[separator+1:]
 	if code != "logs" && code != "temp" && code != "process" && code != "open_basedir" {
 		return "", errors.New("此检测项不支持自动修复")
 	}
