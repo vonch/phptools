@@ -33,7 +33,7 @@ func (a *App) RepairHealthItem(id string) (string, error) {
 		return "", errors.New("此检测项不支持自动修复")
 	}
 	targetID, code := id[:separator], id[separator+1:]
-	if code != "logs" && code != "temp" && code != "process" {
+	if code != "logs" && code != "temp" && code != "process" && code != "open_basedir" {
 		return "", errors.New("此检测项不支持自动修复")
 	}
 	if !a.canRepairHealthItem(id, targetID) {
@@ -51,16 +51,23 @@ func (a *App) RepairHealthItem(id string) (string, error) {
 		a.mu.RLock()
 		refreshFull := a.data.HealthReport != nil && a.data.HealthReport.Full
 		a.mu.RUnlock()
-		instance, err := a.instanceByID(targetID)
-		if err != nil {
-			return err
+		var result model.HealthItem
+		var repairErr error
+		if code == "open_basedir" {
+			a.progress(taskID, 0, 1, "正在修复站点 PHP 配置")
+			result, repairErr = a.repairSiteOpenBasedir(ctx, targetID)
+		} else {
+			instance, err := a.instanceByID(targetID)
+			if err != nil {
+				return err
+			}
+			pkg, err := a.packageByID(instance.PackageID)
+			if err != nil {
+				return err
+			}
+			a.progress(taskID, 0, 1, "正在修复 "+instance.Name)
+			result, repairErr = a.manager.RepairHealth(ctx, pkg, instance, code)
 		}
-		pkg, err := a.packageByID(instance.PackageID)
-		if err != nil {
-			return err
-		}
-		a.progress(taskID, 0, 1, "正在修复 "+instance.Name)
-		result, repairErr := a.manager.RepairHealth(ctx, pkg, instance, code)
 		// Refresh without repairing other items. If ownership changed since the
 		// last report, the new report explains the blocking condition.
 		refreshErr := a.inspectEnvironment(ctx, "manual", refreshFull, taskID)
@@ -231,6 +238,9 @@ func checkSiteHealth(root string, site model.Site, all []model.Site, instances [
 			add("php", "PHP 依赖", "warning", "Nginx 正在运行，但此站点的 PHP 实例尚未运行", "在服务实例中启动对应 PHP，或查看其实例日志。")
 		} else {
 			add("php", "PHP 依赖", "ok", "已关联 "+php.Name, "")
+		}
+		if item, found := inspectSiteOpenBasedir(site, validated); found {
+			items = append(items, item)
 		}
 	}
 	path := filepath.Join(sites.ConfigDirectory(root), site.ID+".conf")
