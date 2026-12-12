@@ -261,6 +261,30 @@ func mysqlShutdownEvent(i model.Instance) error {
 	return nil
 }
 
+func repairLogAccess(path string, directory bool) error {
+	sddl := "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)(A;;0x1301bf;;;AU)"
+	if directory {
+		sddl = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)(A;OICI;0x1301bf;;;AU)"
+	}
+	s, err := syscall.UTF16PtrFromString(sddl)
+	if err != nil {
+		return err
+	}
+	var descriptor uintptr
+	if ok, _, callErr := convertSecurityDescriptor.Call(uintptr(unsafe.Pointer(s)), 1, uintptr(unsafe.Pointer(&descriptor)), 0); ok == 0 {
+		return callErr
+	}
+	defer localFree.Call(descriptor)
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	if ok, _, callErr := setFileSecurity.Call(uintptr(unsafe.Pointer(name)), 0x80000004, descriptor); ok == 0 {
+		return callErr
+	}
+	return nil
+}
+
 func protectPath(path string, directory bool) error {
 	sddl := "D:P(A;;FA;;;SY)(A;;FA;;;OW)"
 	if directory {

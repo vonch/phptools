@@ -486,7 +486,7 @@ func (m *Manager) validateConfig(ctx context.Context, pkg model.Package, i model
 		if err := m.prepareNginxLogs(i); err != nil {
 			return err
 		}
-		return runCommand(ctx, exe, nginxArgs(i, "-t"), nil)
+		return m.testNginxConfig(ctx, exe, i)
 	case "php":
 		return runCommand(ctx, exe, []string{"-c", i.ConfigPath, "-i"}, nil)
 	case "mysql":
@@ -650,6 +650,18 @@ func waitStopped(ctx context.Context, i model.Instance, timeout time.Duration) e
 		}
 	}
 	return errors.New("等待进程正常退出超时")
+}
+
+func collectCommandOutput(ctx context.Context, exe string, args []string) (string, error) {
+	commandCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(commandCtx, exe, args...)
+	cmd.Dir = filepath.Dir(exe)
+	hideConsole(cmd)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return strings.TrimSpace(stderr.String()), err
 }
 
 func runCommand(ctx context.Context, exe string, args []string, stdin *strings.Reader) error {
