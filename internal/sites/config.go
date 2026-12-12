@@ -191,6 +191,9 @@ func Apply(root string, all []model.Site, instances []model.Instance) (func() er
 	if err := os.MkdirAll(filepath.Join(root, "certs", "acme-web"), 0700); err != nil {
 		return nil, errors.New("无法准备证书验证目录")
 	}
+	if err := os.MkdirAll(filepath.Join(root, "logs"), 0700); err != nil {
+		return nil, errors.New("无法准备站点日志目录")
+	}
 	if err := MigrateSiteConfigs(root); err != nil {
 		return nil, err
 	}

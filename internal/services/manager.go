@@ -483,6 +483,9 @@ func (m *Manager) validateConfig(ctx context.Context, pkg model.Package, i model
 		if err := m.validateNginxPorts(i); err != nil {
 			return err
 		}
+		if err := m.prepareNginxLogs(i); err != nil {
+			return err
+		}
 		return runCommand(ctx, exe, nginxArgs(i, "-t"), nil)
 	case "php":
 		return runCommand(ctx, exe, []string{"-c", i.ConfigPath, "-i"}, nil)
@@ -667,6 +670,9 @@ func runCommand(ctx context.Context, exe string, args []string, stdin *strings.R
 		output := strings.TrimSpace(stderr.String())
 		if len(output) > 2000 {
 			output = output[:2000]
+		}
+		if msg := describeCommandFailure(exe, output); msg != "" {
+			return errors.New(msg)
 		}
 		return fmt.Errorf("%s 执行失败：%w %s", filepath.Base(exe), err, output)
 	}
